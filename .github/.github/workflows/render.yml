@@ -1,0 +1,56 @@
+name: Render Quiet Hour
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "Preview = small and faster. Video = Full HD."
+        type: choice
+        options: [Preview, Video]
+        default: Preview
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: unzip -q quiet_hour.zip -d p
+      - working-directory: p
+        run: |
+          npm ci
+          npx remotion browser ensure
+          START=$(( ${{ matrix.part }} * 121 ))
+          END=$(( START + 120 ))
+          if [ $END -gt 2411 ]; then END=2411; fi
+          VIDEO=05_quiet_hour npx remotion render src/index.ts ${{ inputs.size }} part.mp4 --frames=$START-$END --muted --codec=h264 --crf=18 --gl=swangle --concurrency=2 --timeout=600000
+          mv part.mp4 part_$(printf "%02d" ${{ matrix.part }}).mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: p/part_*.mp4
+          retention-days: 3
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part-*
+          merge-multiple: true
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          unzip -q quiet_hour.zip -d p
+          ls parts/part_*.mp4 | sort | sed "s/^/file '/; s/$/'/" > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -i p/public/quiet/voice.mp3 -i p/public/quiet/bed.mp3 -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k quiet_hour.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quiet_hour_video
+          path: quiet_hour.mp4
